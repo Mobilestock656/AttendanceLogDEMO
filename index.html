@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SALON - ระบบเช็คอิน</title>
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Prompt', sans-serif; background: #F8FAFC; margin: 0; padding: 0; color: #1E293B; display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+        .app-container { background: #FFFFFF; width: 100%; max-width: 420px; border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.08); overflow: hidden; display: flex; flex-direction: column; }
+        .header { background: linear-gradient(135deg, #00796B, #004D40); color: white; padding: 25px 20px; text-align: center; }
+        .header h1 { margin: 0; font-size: 1.5rem; letter-spacing: 1px; }
+        .clock { font-size: 2.5rem; font-weight: 700; margin-top: 10px; letter-spacing: 2px; }
+        .date-text { font-size: 0.9rem; color: #B2DFDB; }
+        
+        .content { padding: 25px 20px; }
+        select, input[type="password"] { width: 100%; padding: 15px; border: 2px solid #E2E8F0; border-radius: 10px; margin-bottom: 15px; font-family: 'Prompt'; font-size: 1.05rem; box-sizing: border-box; text-align: center; color: #334155; transition: 0.2s; background: #F8FAFC; outline: none; }
+        select:focus, input[type="password"]:focus { border-color: #00796B; background: #fff; }
+        
+        .camera-box { width: 100%; height: 300px; background: #000; border-radius: 12px; overflow: hidden; position: relative; margin-bottom: 15px; display: none; border: 2px solid #E2E8F0; }
+        #videoElement { width: 100%; height: 100%; object-fit: cover; }
+        .mirror { transform: scaleX(-1); }
+        #canvasElement { display: none; }
+        
+        .btn-group { display: flex; gap: 10px; margin-top: 10px; }
+        .btn { flex: 1; padding: 16px; border: none; border-radius: 12px; font-family: 'Prompt'; font-size: 1.1rem; font-weight: 700; color: white; cursor: pointer; transition: 0.2s; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
+        .btn:active { transform: scale(0.95); box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        .btn-in { background: #10B981; }
+        .btn-out { background: #EF4444; }
+        .btn-cam { background: #3B82F6; width: 100%; margin-bottom: 15px; }
+        .btn-switch { background: #64748B; width: 100%; margin-bottom: 15px; font-size: 0.9rem; padding: 10px; }
+        
+        .status-box { margin-top: 20px; padding: 15px; border-radius: 10px; font-size: 0.95rem; display: none; text-align: center; font-weight: 600; line-height: 1.5; white-space: pre-wrap; }
+        
+        .overlay { position: fixed; top:0; left:0; width:100%; height:100%; background: rgba(255,255,255,0.9); z-index: 1000; display: flex; justify-content: center; align-items: center; flex-direction: column; display: none; }
+        .spinner { width: 50px; height: 50px; border: 5px solid #E2E8F0; border-top: 5px solid #00796B; border-radius: 50%; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+    <div class="app-container">
+        <div class="header">
+            <h1>📍 ระบบลงเวลา SALON</h1>
+            <div class="clock" id="clockDisplay">00:00:00</div>
+            <div class="date-text" id="dateDisplay">วัน เดือน ปี</div>
+        </div>
+
+        <div class="content">
+            <select id="staffSelect">
+                <option value="">-- เลือกชื่อพนักงาน --</option>
+            </select>
+            <input type="password" id="staffPin" placeholder="รหัส PIN 4 หลัก" maxlength="4" pattern="\d*">
+            
+            <button class="btn btn-cam" id="btnOpenCamera" onclick="startCamera()">📷 เปิดกล้องถ่ายเซลฟี่</button>
+            
+            <div class="camera-box" id="cameraBox">
+                <video id="videoElement" autoplay playsinline class="mirror"></video>
+                <canvas id="canvasElement"></canvas>
+            </div>
+            <button class="btn btn-switch" id="btnSwitchCam" onclick="switchCamera()" style="display:none;">🔄 สลับกล้องหน้า/หลัง</button>
+
+            <div class="btn-group" id="actionBtns" style="display:none;">
+                <button class="btn btn-in" onclick="processAttendance('เข้างาน')">เข้างาน</button>
+                <button class="btn btn-out" onclick="processAttendance('ออกงาน')">ออกงาน</button>
+            </div>
+
+            <div id="statusMsg" class="status-box"></div>
+        </div>
+    </div>
+
+    <div class="overlay" id="loadingOverlay">
+        <div class="spinner"></div>
+        <p id="loadingText" style="margin-top:20px; font-weight:bold; color:#00796B; font-size:1.1rem;">กำลังประมวลผล...</p>
+    </div>
+
+    <script>
+        // 🔴 1. วาง URL Web App ของคุณ
+        const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxNpuoW6QttqwHVh0Nry-FNZvhuUq_1GxvnktxjmYMkEk1FK_RzELwzBDNplpFmwTU8/exec";
+        
+        // 🔴 2. พิกัดร้าน (จาก Google Maps)
+        const SHOP_LAT = 18.1485538; 
+        const SHOP_LON = 100.1472524; 
+        const MAX_RADIUS = 1000; // อนุโลมระยะ 100 เมตร
+
+        let staffData = [];
+        let videoStream = null;
+        let useFrontCamera = true;
+
+        window.onload = function() {
+            updateClock();
+            setInterval(updateClock, 1000);
+            fetchStaff();
+        };
+
+        function updateClock() {
+            const now = new Date();
+            document.getElementById('clockDisplay').innerText = now.toLocaleTimeString('th-TH');
+            document.getElementById('dateDisplay').innerText = now.toLocaleDateString('th-TH', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+        }
+
+        function showLoading(msg) {
+            document.getElementById('loadingText').innerText = msg;
+            document.getElementById('loadingOverlay').style.display = 'flex';
+        }
+        function hideLoading() {
+            document.getElementById('loadingOverlay').style.display = 'none';
+        }
+
+        function fetchStaff() {
+            fetch(SCRIPT_URL, {
+                method: 'POST',
+                body: JSON.stringify({ action: 'getStaff' })
+            }).then(r => r.json()).then(res => {
+                if(res.status === 'success') {
+                    staffData = res.data;
+                    let select = document.getElementById('staffSelect');
+                    staffData.forEach(s => {
+                        select.innerHTML += `<option value="${s.name}">${s.name}</option>`;
+                    });
+                }
+            });
+        }
+
+        // --- ระบบกล้อง Selfie ---
+        async function startCamera() {
+            if (videoStream) {
+                videoStream.getTracks().forEach(track => track.stop());
+            }
+            
+            const constraints = {
+                video: { facingMode: (useFrontCamera ? "user" : "environment") }
+            };
+
+            try {
+                videoStream = await navigator.mediaDevices.getUserMedia(constraints);
+                const video = document.getElementById('videoElement');
+                video.srcObject = videoStream;
+                
+                if(useFrontCamera) video.classList.add('mirror');
+                else video.classList.remove('mirror');
+
+                document.getElementById('cameraBox').style.display = 'block';
+                document.getElementById('btnOpenCamera').style.display = 'none';
+                document.getElementById('actionBtns').style.display = 'flex';
+                document.getElementById('btnSwitchCam').style.display = 'block';
+            } catch (err) {
+                alert("ไม่สามารถเข้าถึงกล้องได้ กรุณาอนุญาตให้ใช้งานกล้อง");
+            }
+        }
+
+        function switchCamera() {
+            useFrontCamera = !useFrontCamera;
+            startCamera();
+        }
+
+        function captureImage() {
+            const video = document.getElementById('videoElement');
+            const canvas = document.getElementById('canvasElement');
+            canvas.width = 480; 
+            canvas.height = 640;
+            const ctx = canvas.getContext('2d');
+            
+            // ถ้าเป็นกล้องหน้า ให้พลิกภาพกลับให้เป็นปกติก่อนเซฟ
+            if(useFrontCamera) {
+                ctx.translate(canvas.width, 0);
+                ctx.scale(-1, 1);
+            }
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            return canvas.toDataURL('image/jpeg', 0.6); // ลดขนาดภาพเพื่อส่งเร็วขึ้น
+        }
+
+        function stopCamera() {
+            if (videoStream) {
+                videoStream.getTracks().forEach(track => track.stop());
+            }
+            document.getElementById('cameraBox').style.display = 'none';
+            document.getElementById('btnSwitchCam').style.display = 'none';
+            document.getElementById('actionBtns').style.display = 'none';
+            document.getElementById('btnOpenCamera').style.display = 'flex';
+        }
+
+        // --- ระบบคำนวณพิกัด ---
+        function getDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371e3; 
+            const p1 = lat1 * Math.PI/180;
+            const p2 = lat2 * Math.PI/180;
+            const dp = (lat2-lat1) * Math.PI/180;
+            const dl = (lon2-lon1) * Math.PI/180;
+            const a = Math.sin(dp/2) * Math.sin(dp/2) + Math.cos(p1) * Math.cos(p2) * Math.sin(dl/2) * Math.sin(dl/2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+            return R * c; 
+        }
+
+        function showStatus(msg, isSuccess) {
+            let box = document.getElementById('statusMsg');
+            box.innerText = msg;
+            box.style.display = 'block';
+            box.style.background = isSuccess ? '#ECFDF5' : '#FEF2F2';
+            box.style.color = isSuccess ? '#059669' : '#DC2626';
+            box.style.border = `1px solid ${isSuccess ? '#34D399' : '#FCA5A5'}`;
+        }
+
+        // --- ฟังก์ชันส่งข้อมูล ---
+        function processAttendance(type) {
+            let name = document.getElementById('staffSelect').value;
+            let pin = document.getElementById('staffPin').value;
+
+            if(!name || !pin) return showStatus("กรุณาเลือกชื่อและใส่รหัส PIN", false);
+
+            let staff = staffData.find(s => s.name === name && String(s.pin) === pin);
+            if(!staff) return showStatus("รหัส PIN ไม่ถูกต้อง!", false);
+
+            showLoading("📸 กำลังประมวลผลรูปภาพและพิกัด...");
+            document.getElementById('statusMsg').style.display = 'none';
+
+            let capturedImageBase64 = captureImage();
+
+            if ("geolocation" in navigator) {
+                navigator.geolocation.getCurrentPosition(function(position) {
+                    let userLat = position.coords.latitude;
+                    let userLon = position.coords.longitude;
+                    let distance = getDistance(SHOP_LAT, SHOP_LON, userLat, userLon);
+                    
+                    if(distance > MAX_RADIUS) {
+                        hideLoading();
+                        return showStatus(`คุณอยู่นอกพื้นที่ร้าน!\n(ระบบตรวจจับได้ว่าห่าง ${distance.toFixed(0)} เมตร)`, false);
+                    }
+
+                    showLoading("🚀 กำลังอัปโหลดข้อมูลเข้าระบบ...");
+
+                    let payload = {
+                        name: name,
+                        type: type,
+                        distance: distance.toFixed(0),
+                        imageStr: capturedImageBase64
+                    };
+
+                    fetch(SCRIPT_URL, {
+                        method: 'POST',
+                        body: JSON.stringify({ action: 'recordAttendance', payload: payload })
+                    }).then(r => r.json()).then(res => {
+                        hideLoading();
+                        if(res.status === 'success') {
+                            stopCamera();
+                            showStatus(res.msg, true);
+                            document.getElementById('staffPin').value = '';
+                        } else {
+                            showStatus("เกิดข้อผิดพลาด: " + res.msg, false);
+                        }
+                    }).catch(e => {
+                        hideLoading();
+                        showStatus("การเชื่อมต่อล้มเหลว กรุณาลองใหม่", false);
+                    });
+
+                }, function(error) {
+                    hideLoading();
+                    showStatus("กรุณาอนุญาตให้เบราว์เซอร์เข้าถึงตำแหน่ง (GPS)", false);
+                }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+            } else {
+                hideLoading();
+                showStatus("อุปกรณ์ของคุณไม่รองรับระบบ GPS", false);
+            }
+        }
+    </script>
+</body>
+</html>
